@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AttendQR – Chấm công khuôn mặt</title>
+<style>
+  body{font-family:system-ui,Arial,sans-serif;max-width:560px;margin:0 auto;padding:16px;background:#f4f6f8;color:#1b2430}
+  h1{font-size:1.3rem}
+  video{width:100%;border-radius:12px;background:#000;transform:scaleX(-1)}
+  .row{display:flex;gap:8px;margin:10px 0;flex-wrap:wrap}
+  button{flex:1;padding:12px;font-size:1rem;border:0;border-radius:8px;background:#1d6fe8;color:#fff;cursor:pointer}
+  button.out{background:#e8731d}button.gray{background:#667}button:disabled{opacity:.5}
+  input[type=text]{flex:1;padding:10px;font-size:1rem;border:1px solid #bbc;border-radius:8px}
+  #msg{padding:12px;border-radius:8px;margin-top:10px;font-weight:600;display:none}
+  .ok{background:#d9f5e1;color:#14532d}.bad{background:#fde2e2;color:#7f1d1d}
+  fieldset{border:1px solid #ccd;border-radius:10px;margin-top:20px}
+  small{color:#556}
+</style>
+</head>
+<body>
+<h1>AttendQR – Chấm công bằng khuôn mặt</h1>
+<video id="cam" autoplay playsinline muted></video>
+<div class="row">
+  <button id="btnIn">Chấm công VÀO</button>
+  <button id="btnOut" class="out">Chấm công RA</button>
+</div>
+<div id="msg"></div>
+
+<fieldset>
+  <legend>Đăng ký khuôn mặt</legend>
+  <div class="row"><input type="text" id="code" placeholder="Mã nhân viên (vd: NV001)"></div>
+  <label><input type="checkbox" id="consent"> Nhân viên đã đồng ý cho chụp và lưu dữ liệu khuôn mặt</label>
+  <div class="row"><button id="btnEnroll" class="gray">Chụp & đăng ký</button></div>
+  <small>Nên đăng ký 3–5 ảnh ở các góc/ánh sáng khác nhau (tối đa 10 ảnh/người).</small>
+</fieldset>
+
+<script>
+// Đổi thành địa chỉ backend Render của bạn
+const API_BASE = "https://YOUR-BACKEND.onrender.com";
+
+const video = document.getElementById("cam");
+const msg = document.getElementById("msg");
+const buttons = document.querySelectorAll("button");
+
+navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: 640 }, audio: false })
+  .then(stream => { video.srcObject = stream; })
+  .catch(() => show("Không mở được camera. Hãy cho phép quyền camera (cần HTTPS).", false));
+
+function show(text, ok) {
+  msg.textContent = text;
+  msg.className = ok ? "ok" : "bad";
+  msg.style.display = "block";
+}
+
+function capture() {
+  return new Promise(resolve => {
+    const c = document.createElement("canvas");
+    c.width = video.videoWidth || 640;
+    c.height = video.videoHeight || 480;
+    c.getContext("2d").drawImage(video, 0, 0, c.width, c.height);
+    c.toBlob(b => resolve(b), "image/jpeg", 0.9);
+  });
+}
+
+async function send(url, form) {
+  buttons.forEach(b => b.disabled = true);
+  show("Đang xử lý...", true);
+  try {
+    const res = await fetch(API_BASE + url, { method: "POST", body: form });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { show(data.message || data.error || "Lỗi " + res.status, false); return; }
+    return data;
+  } catch (e) {
+    show("Không kết nối được máy chủ. Nếu server vừa ngủ, thử lại sau ít giây.", false);
+  } finally {
+    buttons.forEach(b => b.disabled = false);
+  }
+}
+
+async function check(type) {
+  const form = new FormData();
+  form.append("file", await capture(), "frame.jpg");
+  form.append("type", type);
+  const d = await send("/api/attendance/face", form);
+  if (!d) return;
+  let text = d.message + (d.fullName ? " – " + d.fullName : "");
+  if (d.recorded && d.livenessStatus === "NOT_CONFIGURED") text += " (chưa kiểm tra người thật)";
+  show(text, d.recorded);
+}
+
+async function enroll() {
+  const code = document.getElementById("code").value.trim();
+  if (!code) { show("Nhập mã nhân viên.", false); return; }
+  const form = new FormData();
+  form.append("employeeCode", code);
+  form.append("consent", document.getElementById("consent").checked);
+  form.append("file", await capture(), "frame.jpg");
+  const d = await send("/api/face/enroll", form);
+  if (!d) return;
+  if (d.status === "ENROLLED") show("Đã đăng ký (" + d.sampleCount + " mẫu).", true);
+  else show((d.detail || d.status), false);
+}
+
+document.getElementById("btnIn").onclick = () => check("CHECK_IN");
+document.getElementById("btnOut").onclick = () => check("CHECK_OUT");
+document.getElementById("btnEnroll").onclick = enroll;
+</script>
+</body>
+</html>

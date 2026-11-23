@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AttendQR – Cổng nhân sự</title>
+<style>
+  :root{--bg:#f4f6f8;--card:#fff;--ink:#1b2430;--mute:#667;--line:#dde2e8;--pri:#1d6fe8;--ok:#14532d;--okbg:#d9f5e1;--bad:#7f1d1d;--badbg:#fde2e2;--warn:#7c4a03;--warnbg:#fff0d6}
+  *{box-sizing:border-box}
+  body{font-family:system-ui,Arial,sans-serif;margin:0;background:var(--bg);color:var(--ink)}
+  header{background:#12304f;color:#fff;padding:10px 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  header h1{font-size:1.1rem;margin:0;flex:1}
+  header .who{font-size:.85rem;opacity:.9}
+  nav{display:flex;gap:4px;flex-wrap:wrap;padding:8px 12px;background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+  nav a{padding:7px 12px;border-radius:8px;color:var(--ink);text-decoration:none;font-size:.92rem;cursor:pointer}
+  nav a.on{background:var(--pri);color:#fff}
+  main{max-width:1180px;margin:0 auto;padding:14px}
+  h2{font-size:1.15rem;margin:6px 0 12px}h3{font-size:1rem;margin:16px 0 8px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:14px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+  .stat{background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px}
+  .stat b{display:block;font-size:1.5rem}.stat span{color:var(--mute);font-size:.82rem}
+  table{border-collapse:collapse;width:100%;font-size:.88rem}
+  th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+  th{background:#eef1f5}td.n,th.n{text-align:right}td.c{text-align:center}
+  .scroll{overflow-x:auto}
+  button,.btn{padding:8px 14px;font-size:.9rem;border:0;border-radius:8px;background:var(--pri);color:#fff;cursor:pointer}
+  button.sec{background:#667}button.ok{background:#16803c}button.bad{background:#c0392b}button.sm{padding:4px 9px;font-size:.8rem}button:disabled{opacity:.5}
+  input,select,textarea{padding:8px;font-size:.92rem;border:1px solid #bbc;border-radius:8px;max-width:100%}
+  label{font-size:.85rem;color:var(--mute);display:inline-flex;flex-direction:column;gap:3px;margin:0 10px 8px 0}
+  .row{display:flex;flex-wrap:wrap;align-items:flex-end;gap:4px}
+  .badge{display:inline-block;padding:2px 8px;border-radius:99px;font-size:.78rem;background:#e5e7eb}
+  .b-ok{background:var(--okbg);color:var(--ok)}.b-bad{background:var(--badbg);color:var(--bad)}.b-warn{background:var(--warnbg);color:var(--warn)}.b-info{background:#dbeafe;color:#1e3a8a}
+  #toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);padding:10px 16px;border-radius:10px;display:none;z-index:20;max-width:92vw}
+  .login{max-width:360px;margin:12vh auto;padding:18px}
+  .login input{width:100%;margin-bottom:10px}.mute{color:var(--mute);font-size:.85rem}
+  .bar{height:14px;background:#cfe0ff;border-radius:4px;display:inline-block;vertical-align:middle}
+  .unread{background:#e8f0ff}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="toast"></div>
+<script>
+"use strict";
+// Địa chỉ backend: sửa dòng dưới, hoặc mở trang với ?api=https://backend-cua-ban (được nhớ lại trong trình duyệt).
+const DEFAULT_API = "https://YOUR-BACKEND.onrender.com";
+const qsApi = new URLSearchParams(location.search).get("api");
+if (qsApi) localStorage.setItem("attendqr_api", qsApi.replace(/\/+$/, ""));
+const API_BASE = localStorage.getItem("attendqr_api") || DEFAULT_API;
+
+const S = { token: sessionStorage.getItem("attendqr_token"), user: null, tab: null, cache: {} };
+const STATUS_VI = { ON_TIME: "Đúng giờ", LATE: "Đi muộn", EARLY_LEAVE: "Về sớm", LATE_AND_EARLY: "Muộn và về sớm", ABSENT: "Vắng", INCOMPLETE: "Thiếu giờ vào/ra",
+  ON_LEAVE: "Nghỉ phép", HOLIDAY: "Ngày lễ", PENDING: "Chưa tới giờ", SCHEDULED: "Chưa tới ngày", IN_PROGRESS: "Đang làm", NO_SHIFT: "Không có ca", SHIFT_CONFLICT: "Lỗi: trùng ca", SHIFT_NOT_FOUND: "Lỗi: không thấy ca" };
+const STATUS_CLS = { ON_TIME: "b-ok", LATE: "b-warn", EARLY_LEAVE: "b-warn", LATE_AND_EARLY: "b-warn", ABSENT: "b-bad", INCOMPLETE: "b-bad", ON_LEAVE: "b-info", HOLIDAY: "b-info", SHIFT_CONFLICT: "b-bad", SHIFT_NOT_FOUND: "b-bad" };
+const DAYTYPE_VI = { WORK: "Đi làm", OFF: "Nghỉ (không có ca)", HOLIDAY: "Ngày lễ", LEAVE: "Nghỉ phép", LEAVE_PENDING: "Nghỉ phép (chờ duyệt)", SHIFT_CONFLICT: "Lỗi: trùng ca" };
+const LEAVE_VI = { PENDING: "Chờ duyệt", APPROVED: "Đã duyệt", REJECTED: "Từ chối", CANCELLED: "Đã hủy" };
+const LEAVE_CLS = { PENDING: "b-warn", APPROVED: "b-ok", REJECTED: "b-bad", CANCELLED: "" };
+
+// ------------------------------------------------------------------ tiện ích
+const $ = (s, r = document) => r.querySelector(s);
+function esc(v) { return String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+const money = v => v == null ? "" : Number(v).toLocaleString("vi-VN");
+const fdate = d => { if (!d) return ""; const [y, m, day] = String(d).slice(0, 10).split("-"); return `${day}/${m}/${y}`; };
+const ftime = t => t ? new Date(t).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" }) : "";
+const fdatetime = t => t ? new Date(t).toLocaleString("vi-VN") : "";
+const hours = min => (Number(min || 0) / 60).toFixed(2).replace(".", ",");
+const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const today = () => iso(new Date());
+const monthOf = d => iso(d).slice(0, 7);
+const badge = (txt, cls) => `<span class="badge ${cls || ""}">${esc(txt)}</span>`;
+const dayBadge = s => badge(STATUS_VI[s] || s, STATUS_CLS[s]);
+function toast(msg, bad) { const t = $("#toast"); t.textContent = msg; t.style.background = bad ? "#fde2e2" : "#d9f5e1"; t.style.color = bad ? "#7f1d1d" : "#14532d"; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", bad ? 6000 : 3000); }
+
+async function api(method, path, body) {
+  const headers = {};
+  if (S.token) headers.Authorization = "Bearer " + S.token;
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  let res;
+  try { res = await fetch(API_BASE + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }); }
+  catch (e) { throw new Error("Không kết nối được backend (" + API_BASE + "). Kiểm tra địa chỉ API và CORS."); }
+  if (res.status === 401 && path !== "/api/auth/login") { logout(true); throw new Error("Phiên đăng nhập đã hết hạn."); }
+  if (res.status === 204) return null;
+  const ct = res.headers.get("content-type") || "";
+  const data = ct.includes("json") ? await res.json() : await res.text();
+  if (!res.ok) throw new Error((data && (data.message || data.error)) || ("Lỗi " + res.status));
+  return data;
+}
+async function download(path, fallback) {
+  const res = await fetch(API_BASE + path, { headers: { Authorization: "Bearer " + S.token } });
+  if (!res.ok) { let m = "Lỗi " + res.status; try { m = (await res.json()).message || m; } catch (_) {} throw new Error(m); }
+  const blob = await res.blob();
+  const cd = res.headers.get("content-disposition") || "";
+  const name = (/filename="?([^";]+)"?/.exec(cd) || [])[1] || fallback;
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message, true); } };
+
+// ------------------------------------------------------------------ đăng nhập / khung trang
+function logout(expired) { sessionStorage.removeItem("attendqr_token"); S.token = null; S.user = null; renderLogin(expired ? "Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại." : ""); }
+function renderLogin(note) {
+  $("#app").innerHTML = `<div class="card login"><h2>AttendQR – Đăng nhập</h2>${note ? `<p class="mute">${esc(note)}</p>` : ""}
+    <input id="u" placeholder="Tên đăng nhập" autocomplete="username"><input id="p" type="password" placeholder="Mật khẩu" autocomplete="current-password">
+    <button id="go" style="width:100%">Đăng nhập</button><p class="mute">Backend: ${esc(API_BASE)}</p></div>`;
+  const submit = guard(async () => {
+    const r = await api("POST", "/api/auth/login", { username: $("#u").value, password: $("#p").value });
+    S.token = r.token; sessionStorage.setItem("attendqr_token", r.token); S.user = r.user; start();
+  });
+  $("#go").onclick = submit; $("#p").onkeydown = e => { if (e.key === "Enter") submit(); };
+}
+const isMgr = () => S.user && (S.user.role === "ADMIN" || S.user.role === "HR");
+const hasEmp = () => S.user && S.user.employeeId != null;
+function tabsFor() {
+  const t = [];
+  if (isMgr()) t.push(["dashboard", "Tổng quan"], ["approvals", "Duyệt nghỉ phép"], ["schedule", "Lịch làm việc"], ["payroll", "Bảng lương"], ["reports", "Báo cáo"]);
+  if (S.user.role === "ADMIN") t.push(["accounts", "Tài khoản"]);
+  if (hasEmp()) t.push(["home", "Cá nhân"], ["myAttendance", "Chấm công của tôi"], ["mySchedule", "Lịch của tôi"], ["myLeave", "Nghỉ phép của tôi"], ["myPayslips", "Phiếu lương"]);
+  t.push(["notifications", "Thông báo"], ["profile", "Tài khoản của tôi"]);
+  return t;
+}
+async function start() {
+  if (!S.user) { try { S.user = await api("GET", "/api/auth/me"); } catch (e) { return renderLogin(e.message); } }
+  const tabs = tabsFor();
+  $("#app").innerHTML = `<header><h1>AttendQR – Cổng nhân sự</h1><span class="who">${esc(S.user.fullName || S.user.username)} · ${esc(S.user.role)}</span>
+    <button class="sec sm" id="bell">🔔 <span id="unread">0</span></button><button class="sec sm" id="out">Đăng xuất</button></header>
+    <nav>${tabs.map(([k, l]) => `<a data-tab="${k}">${esc(l)}</a>`).join("")}</nav><main id="view"></main>`;
+  $("#out").onclick = () => logout(false);
+  $("#bell").onclick = () => go("notifications");
+  document.querySelector("nav").onclick = e => { const a = e.target.closest("[data-tab]"); if (a) go(a.dataset.tab); };
+  go(location.hash.slice(1) && tabs.some(t => t[0] === location.hash.slice(1)) ? location.hash.slice(1) : tabs[0][0]);
+  pollUnread(); clearInterval(start.h); start.h = setInterval(pollUnread, 60000);
+}
+async function pollUnread() { try { const r = await api("GET", "/api/notifications/unread-count"); const el = $("#unread"); if (el) el.textContent = r.unread; } catch (_) {} }
+function go(tab) {
+  S.tab = tab; location.hash = tab;
+  document.querySelectorAll("nav a").forEach(a => a.classList.toggle("on", a.dataset.tab === tab));
+  const el = $("#view"); el.innerHTML = '<p class="mute">Đang tải…</p>';
+  (VIEWS[tab] || VIEWS.notifications)(el).catch(e => { el.innerHTML = `<div class="card"><p>${esc(e.message)}</p></div>`; });
+}
+function table(headers, rows, opt = {}) {
+  if (!rows.length) return `<p class="mute">${esc(opt.empty || "Không có dữ liệu.")}</p>`;
+  return `<div class="scroll"><table><thead><tr>${headers.map(h => `<th class="${h[1] || ""}">${esc(h[0])}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
+}
+const tr = cells => `<tr>${cells.map(c => { const o = typeof c === "object" && c !== null && "h" in c ? c : { h: esc(c) }; return `<td class="${o.c || ""}">${o.h}</td>`; }).join("")}</tr>`;
+const raw = (h, c) => ({ h, c });
+
+// ------------------------------------------------------------------ hành động (ủy quyền sự kiện, tránh gắn dữ liệu người dùng vào onclick)
+const ACT = {};
+document.addEventListener("click", e => { const b = e.target.closest("[data-act]"); if (b && ACT[b.dataset.act]) guard(ACT[b.dataset.act])(b.dataset, b); });
+
+// ------------------------------------------------------------------ màn hình
+const VIEWS = {
+  // ---- quản trị
+  async dashboard(el) {
+    el.innerHTML = `<h2>Tổng quan</h2><div class="row"><label>Ngày<input type="date" id="dd" value="${today()}"></label><button id="dgo">Xem</button></div><div id="dc"></div>`;
+    const load = guard(async () => {
+      const d = await api("GET", "/api/dashboard/summary?date=" + $("#dd").value), t = d.today, hc = d.headcount, mt = d.monthToDate;
+      const stat = (v, l) => `<div class="stat"><b>${esc(v)}</b><span>${esc(l)}</span></div>`;
+      const max = Math.max(1, ...d.trend7Days.map(x => x.scheduled));
+      $("#dc").innerHTML = `<div class="grid">${stat(hc.active, "Nhân viên đang làm")}${stat(t.scheduled, "Có ca hôm nay")}${stat(t.present, "Đã có mặt")}${stat(t.late, "Đi muộn")}
+        ${stat(t.absent, "Vắng")}${stat(t.onLeave, "Nghỉ phép")}${stat(t.incomplete, "Thiếu giờ vào/ra")}${stat(t.notYetStarted, "Chưa tới giờ")}${stat(d.leave.pendingCount, "Đơn nghỉ chờ duyệt")}</div>
+        <div class="card"><h3>7 ngày gần nhất</h3>${table([["Ngày"], ["Có ca", "n"], ["Có mặt", "n"], ["Muộn", "n"], ["Vắng", "n"], ["Tỷ lệ có mặt"]],
+          d.trend7Days.map(x => tr([fdate(x.date), raw(x.scheduled, "n"), raw(x.present, "n"), raw(x.late, "n"), raw(x.absent, "n"),
+          raw(`<span class="bar" style="width:${Math.round(x.present / max * 160)}px"></span> ${x.scheduled ? Math.round(x.present * 100 / x.scheduled) + "%" : "–"}`)])))}</div>
+        <div class="card"><h3>Theo phòng ban (${fdate(d.date)})</h3>${table([["Phòng ban"], ["Có ca", "n"], ["Có mặt", "n"], ["Vắng", "n"]], d.departments.map(x => tr([x.department, raw(x.scheduled, "n"), raw(x.present, "n"), raw(x.absent, "n")])))}</div>
+        <div class="card"><h3>Chấm công vào gần nhất</h3>${table([["Mã"], ["Họ tên"], ["Vào"], ["Ra"], ["Trạng thái"]], d.recentCheckIns.map(x => tr([x.employeeCode, x.fullName, ftime(x.checkIn), ftime(x.checkOut), raw(dayBadge(x.status))])), { empty: "Chưa có ai chấm công." })}</div>
+        <div class="card"><h3>Đơn nghỉ chờ duyệt</h3>${table([["Nhân viên"], ["Loại"], ["Từ"], ["Đến"], ["Ngày", "n"]], d.leave.pending.map(x => tr([x.fullName, x.leaveTypeName, fdate(x.startDate), fdate(x.endDate), raw(x.days, "n")])), { empty: "Không có đơn chờ." })}
+          <h3>Đang nghỉ phép hôm nay</h3>${table([["Mã"], ["Họ tên"], ["Loại"]], d.leave.onLeaveToday.map(x => tr([x.employeeCode, x.fullName, x.leaveType])), { empty: "Không có." })}</div>
+        <div class="card"><h3>Từ đầu tháng (${fdate(mt.from)} – ${fdate(mt.to)})</h3><div class="grid">${stat(mt.scheduledDays, "Ngày có ca")}${stat(mt.workedDays, "Ngày đi làm")}${stat(mt.lateDays, "Ngày muộn")}${stat(mt.absentDays, "Ngày vắng")}${stat(mt.onLeaveDays, "Ngày nghỉ phép")}</div></div>
+        <div class="card"><h3>Lương</h3>${d.payroll.period ? `Kỳ gần nhất <b>${esc(d.payroll.period)}</b> · ${esc(d.payroll.status === "FINALIZED" ? "Đã chốt" : "Bản nháp")} · ${d.payroll.totals.employees} nhân viên · Thực nhận tổng <b>${money(d.payroll.totals.netPay)} đ</b>` : '<span class="mute">Chưa có bảng lương nào.</span>'}</div>`;
+    });
+    $("#dgo").onclick = load; load();
+  },
+
+  async approvals(el) {
+    el.innerHTML = `<h2>Duyệt đơn nghỉ phép</h2><div class="row"><label>Trạng thái<select id="st"><option value="PENDING">Chờ duyệt</option><option value="">Tất cả</option><option value="APPROVED">Đã duyệt</option><option value="REJECTED">Từ chối</option><option value="CANCELLED">Đã hủy</option></select></label></div><div id="lc"></div>`;
+    const load = guard(async () => {
+      const rows = await api("GET", "/api/leave-requests" + ($("#st").value ? "?status=" + $("#st").value : ""));
+      $("#lc").innerHTML = table([["Nhân viên"], ["Loại"], ["Từ"], ["Đến"], ["Ngày", "n"], ["Lý do"], ["Trạng thái"], ["Xử lý"], [""]], rows.map(x => tr([`${x.employeeCode} – ${x.fullName}`, x.leaveTypeName, fdate(x.startDate), fdate(x.endDate), raw(x.days, "n"), x.reason,
+        raw(badge(LEAVE_VI[x.status] || x.status, LEAVE_CLS[x.status])), x.decidedBy ? `${x.decidedBy}${x.decisionNote ? ": " + x.decisionNote : ""}` : "",
+        raw(x.status === "PENDING" ? `<button class="ok sm" data-act="approve" data-id="${esc(x.id)}">Duyệt</button> <button class="bad sm" data-act="reject" data-id="${esc(x.id)}">Từ chối</button>` : "")])), { empty: "Không có đơn nào." });
+    });
+    ACT.approve = async d => { await api("POST", `/api/leave-requests/${d.id}/approve`, {}); toast("Đã duyệt đơn."); await load(); };
+    ACT.reject = async d => { const note = prompt("Lý do từ chối (bắt buộc):"); if (!note || !note.trim()) return; await api("POST", `/api/leave-requests/${d.id}/reject`, { note }); toast("Đã từ chối đơn."); await load(); };
+    $("#st").onchange = load; load();
+  },
+
+  async schedule(el) {
+    const y = new Date().getFullYear();
+    el.innerHTML = `<h2>Lịch làm việc</h2><div class="card"><div class="row"><label>Từ<input type="date" id="f" value="${today()}"></label><label>Đến<input type="date" id="t" value="${iso(new Date(Date.now() + 6 * 864e5))}"></label>
+      <label>Phòng ban<input id="dep" placeholder="(tất cả)"></label><button id="go">Xem lịch</button></div><div id="cal"></div></div>
+      <div class="card"><h3>Ngày lễ năm <input type="number" id="hy" value="${y}" style="width:90px"></h3><div id="hol"></div>
+      <div class="row"><label>Ngày<input type="date" id="hd"></label><label>Tên ngày lễ<input id="hn"></label><label>Có lương<select id="hp"><option value="true">Có</option><option value="false">Không</option></select></label><button id="hadd">Thêm ngày lễ</button></div>
+      <p class="mute">Phân ca cho nhân viên dùng API /api/work-shifts (đã có). Ngày lễ không tính vào số ngày nghỉ phép.</p></div>`;
+    const cal = guard(async () => {
+      const qs = `from=${$("#f").value}&to=${$("#t").value}` + ($("#dep").value.trim() ? "&department=" + encodeURIComponent($("#dep").value.trim()) : "");
+      const rows = await api("GET", "/api/schedule?" + qs);
+      const dates = [...new Set(rows.map(r => r.date))], emps = [...new Map(rows.map(r => [r.employeeId, r])).values()];
+      const cell = (e, d) => { const r = rows.find(x => x.employeeId === e.employeeId && x.date === d); if (!r) return ""; const t = { WORK: ["b-ok", r.shiftCode || "Ca"], OFF: ["", "–"], HOLIDAY: ["b-info", "Lễ"], LEAVE: ["b-info", "Phép"], LEAVE_PENDING: ["b-warn", "Phép?"], SHIFT_CONFLICT: ["b-bad", "Lỗi"] }[r.dayType] || ["", r.dayType]; return raw(badge(t[1], t[0]), "c"); };
+      $("#cal").innerHTML = table([["Nhân viên"], ...dates.map(d => [fdate(d).slice(0, 5), "c"])], emps.map(e => tr([`${e.employeeCode} – ${e.fullName}`, ...dates.map(d => cell(e, d))])), { empty: "Không có nhân viên." })
+        + `<p class="mute">Ca = có ca làm · Lễ = ngày lễ · Phép = nghỉ phép đã duyệt · Phép? = chờ duyệt · – = không có ca · Lỗi = trùng ca.</p>`;
+    });
+    const hol = guard(async () => {
+      const rows = await api("GET", "/api/holidays?year=" + $("#hy").value);
+      $("#hol").innerHTML = table([["Ngày"], ["Tên"], ["Có lương"], [""]], rows.map(h => tr([fdate(h.holidayDate), h.name, h.paid ? "Có" : "Không", raw(`<button class="bad sm" data-act="delHol" data-id="${esc(h.id)}">Xóa</button>`)])), { empty: "Chưa khai báo ngày lễ." });
+    });
+    ACT.delHol = async d => { if (!confirm("Xóa ngày lễ này? (chỉ xóa được ngày lễ chưa tới)")) return; await api("DELETE", "/api/holidays/" + d.id); toast("Đã xóa."); await hol(); };
+    $("#go").onclick = cal; $("#hy").onchange = hol;
+    $("#hadd").onclick = guard(async () => { await api("POST", "/api/holidays", { holidayDate: $("#hd").value, name: $("#hn").value, paid: $("#hp").value === "true" }); toast("Đã thêm ngày lễ."); $("#hn").value = ""; await hol(); });
+    cal(); hol();
+  },
+
+  async payroll(el) {
+    const isAdmin = S.user.role === "ADMIN";
+    el.innerHTML = `<h2>Bảng lương</h2><div class="card"><h3>Tạo / tính lại bản nháp</h3><div class="row"><label>Kỳ lương<input type="month" id="pp" value="${monthOf(new Date(Date.now() - 20 * 864e5))}"></label>
+      <label>Hệ số tăng ca<input type="number" step="0.1" min="1" id="po" value="1.5" style="width:90px"></label><label>Hệ số ngày lễ<input type="number" step="0.1" min="1" id="ph" value="2" style="width:90px"></label>
+      <label>Ghi chú<input id="pn"></label><button id="pgen">Tính lương</button></div>
+      <p class="mute">Lương tính theo giờ từ dữ liệu chấm công thật, nghỉ phép đã duyệt và ngày lễ. Hệ số là tham số cấu hình, hãy đặt đúng chính sách của đơn vị. Bản đã chốt không thể sửa.</p></div><div id="runs"></div><div id="det"></div>`;
+    const runs = guard(async () => {
+      const list = await api("GET", "/api/payroll/runs");
+      $("#runs").innerHTML = `<div class="card"><h3>Các kỳ lương</h3>${table([["Kỳ"], ["Trạng thái"], ["Hệ số TC / lễ"], ["Tạo bởi"], ["Chốt"], [""]], list.map(r => tr([r.period, raw(badge(r.status === "FINALIZED" ? "Đã chốt" : "Bản nháp", r.status === "FINALIZED" ? "b-ok" : "b-warn")),
+        `${r.overtimeMultiplier} / ${r.holidayMultiplier}`, r.createdBy, r.finalizedAt ? `${r.finalizedBy} – ${fdatetime(r.finalizedAt)}` : "", raw(`<button class="sm" data-act="openRun" data-id="${esc(r.id)}">Mở</button>`)])), { empty: "Chưa có bảng lương." })}</div>`;
+    });
+    const open = guard(async id => {
+      const d = await api("GET", "/api/payroll/runs/" + id), run = d.run, draft = run.status === "DRAFT";
+      $("#det").innerHTML = `<div class="card"><h3>Kỳ ${esc(run.period)} – ${draft ? "BẢN NHÁP" : "ĐÃ CHỐT"}</h3>
+        <p>${d.totals.employees} nhân viên · Tổng thu nhập ${money(d.totals.grossPay)} đ · <b>Tổng thực nhận ${money(d.totals.netPay)} đ</b> · ${hours(d.totals.workedMinutes)} giờ làm</p>
+        <div class="row"><button class="sec sm" data-act="dlRun" data-id="${esc(run.id)}" data-fmt="xlsx">Tải Excel</button><button class="sec sm" data-act="dlRun" data-id="${esc(run.id)}" data-fmt="pdf">Tải PDF</button>
+        ${draft && isAdmin ? `<button class="ok sm" data-act="finalize" data-id="${esc(run.id)}">Chốt lương</button>` : ""}${draft && !isAdmin ? '<span class="mute">Chỉ ADMIN được chốt lương.</span>' : ""}</div>
+        ${table([["Mã"], ["Họ tên"], ["Ngày đi làm", "n"], ["Giờ làm", "n"], ["Lương thường", "n"], ["Tăng ca", "n"], ["Lễ", "n"], ["Nghỉ phép", "n"], ["Phụ cấp", "n"], ["Khấu trừ", "n"], ["Thực nhận", "n"], ["Cảnh báo"], [""]],
+          d.items.map(i => tr([i.employeeCode, i.fullName, raw(i.workedDays, "n"), raw(hours(i.regularMinutes + i.overtimeMinutes + i.holidayWorkMinutes), "n"), raw(money(i.regularPay), "n"), raw(money(i.overtimePay), "n"),
+            raw(money(Number(i.holidayWorkPay) + Number(i.holidayPay)), "n"), raw(money(i.leavePay), "n"), raw(money(i.allowanceTotal), "n"), raw(money(i.deductionTotal), "n"), raw(`<b>${money(i.netPay)}</b>`, "n"),
+            i.warnings || "", raw(`<button class="sec sm" data-act="dlSlip" data-run="${esc(run.id)}" data-emp="${esc(i.employeeId)}">Phiếu</button>`)])), { empty: "Chưa có dữ liệu cho kỳ này." })}</div>
+        <div class="card"><h3>Phụ cấp / khấu trừ</h3>${table([["Nhân viên"], ["Loại"], ["Nội dung"], ["Số tiền", "n"], [""]], d.adjustments.map(a => { const it = d.items.find(i => i.employeeId === a.employeeId); return tr([it ? `${it.employeeCode} – ${it.fullName}` : "NV #" + a.employeeId, a.kind === "ALLOWANCE" ? "Phụ cấp" : "Khấu trừ", a.note, raw(money(a.amount), "n"), raw(draft ? `<button class="bad sm" data-act="delAdj" data-run="${esc(run.id)}" data-id="${esc(a.id)}">Xóa</button>` : "")]); }), { empty: "Chưa có khoản nào." })}
+        ${draft ? `<div class="row"><label>Nhân viên<select id="ae">${d.items.map(i => `<option value="${esc(i.employeeId)}">${esc(i.employeeCode)} – ${esc(i.fullName)}</option>`).join("")}</select></label><label>Loại<select id="ak"><option value="ALLOWANCE">Phụ cấp</option><option value="DEDUCTION">Khấu trừ</option></select></label>
+        <label>Số tiền (đ)<input type="number" min="1" id="aa"></label><label>Nội dung<input id="an"></label><button id="aadd" data-run="${esc(run.id)}">Thêm</button></div>` : ""}</div>`;
+      const add = $("#aadd");
+      if (add) add.onclick = guard(async () => { await api("POST", `/api/payroll/runs/${run.id}/adjustments`, { employeeId: Number($("#ae").value), kind: $("#ak").value, amount: $("#aa").value, note: $("#an").value }); toast("Đã thêm."); await open(run.id); });
+    });
+    ACT.openRun = d => open(d.id);
+    ACT.dlRun = d => download(`/api/reports/payroll/${d.id}?format=${d.fmt}`, `bang-luong-${d.id}.${d.fmt}`);
+    ACT.dlSlip = d => download(`/api/reports/payslip/${d.run}/${d.emp}`, `phieu-luong-${d.run}-${d.emp}.pdf`);
+    ACT.delAdj = async d => { if (!confirm("Xóa khoản này?")) return; await api("DELETE", `/api/payroll/runs/${d.run}/adjustments/${d.id}`); toast("Đã xóa."); await open(d.run); };
+    ACT.finalize = async d => {
+      if (!confirm("Chốt lương? Sau khi chốt KHÔNG thể sửa hay tính lại, và nhân viên sẽ thấy phiếu lương.")) return;
+      try { await api("POST", `/api/payroll/runs/${d.id}/finalize`, { force: false }); }
+      catch (e) { if (!/force=true/.test(e.message) || !confirm(e.message + "\n\nVẫn chốt (các ngày đó sẽ bị tính thiếu lương)?")) throw e; await api("POST", `/api/payroll/runs/${d.id}/finalize`, { force: true }); }
+      toast("Đã chốt lương."); await runs(); await open(d.id);
+    };
+    $("#pgen").onclick = guard(async () => { const d = await api("POST", "/api/payroll/runs", { period: $("#pp").value, overtimeMultiplier: $("#po").value, holidayMultiplier: $("#ph").value, note: $("#pn").value }); toast("Đã tính lương kỳ " + d.run.period + "."); await runs(); await open(d.run.id); });
+    runs();
+  },
+
+  async reports(el) {
+    const m = monthOf(new Date());
+    el.innerHTML = `<h2>Báo cáo</h2>
+      <div class="card"><h3>Chấm công theo tháng</h3><div class="row"><label>Tháng<input type="month" id="r1m" value="${m}"></label><label>Phòng ban<input id="r1d" placeholder="(tất cả)"></label>${fmtSel("r1f")}<button data-act="rep1">Tải</button></div></div>
+      <div class="card"><h3>Chi tiết ngày công (tối đa 32 ngày)</h3><div class="row"><label>Từ<input type="date" id="r2a" value="${m}-01"></label><label>Đến<input type="date" id="r2b" value="${today()}"></label><label>Mã nhân viên (id)<input id="r2e" placeholder="(tất cả)" style="width:110px"></label>${fmtSel("r2f")}<button data-act="rep2">Tải</button></div></div>
+      <div class="card"><h3>Nghỉ phép</h3><div class="row"><label>Từ<input type="date" id="r3a" value="${m}-01"></label><label>Đến<input type="date" id="r3b" value="${today()}"></label><label>Trạng thái<select id="r3s"><option value="">Tất cả</option><option value="APPROVED">Đã duyệt</option><option value="PENDING">Chờ duyệt</option><option value="REJECTED">Từ chối</option></select></label>${fmtSel("r3f")}<button data-act="rep3">Tải</button></div></div>
+      <p class="mute">Báo cáo lương và phiếu lương tải trong mục Bảng lương.</p>`;
+    function fmtSel(id) { return `<label>Định dạng<select id="${id}"><option value="xlsx">Excel (.xlsx)</option><option value="pdf">PDF</option></select></label>`; }
+    ACT.rep1 = () => { const f = $("#r1f").value, d = $("#r1d").value.trim(); return download(`/api/reports/attendance-monthly?month=${$("#r1m").value}&format=${f}` + (d ? "&department=" + encodeURIComponent(d) : ""), `cham-cong.${f}`); };
+    ACT.rep2 = () => { const f = $("#r2f").value, e = $("#r2e").value.trim(); return download(`/api/reports/attendance-detail?from=${$("#r2a").value}&to=${$("#r2b").value}&format=${f}` + (e ? "&employeeId=" + encodeURIComponent(e) : ""), `chi-tiet-cong.${f}`); };
+    ACT.rep3 = () => { const f = $("#r3f").value, s = $("#r3s").value; return download(`/api/reports/leave?from=${$("#r3a").value}&to=${$("#r3b").value}&format=${f}` + (s ? "&status=" + s : ""), `nghi-phep.${f}`); };
+  },
+
+  async accounts(el) {
+    el.innerHTML = `<h2>Tài khoản</h2><div class="card"><h3>Tạo tài khoản</h3><div class="row"><label>Tên đăng nhập<input id="au"></label><label>Mật khẩu (≥ 8 ký tự)<input id="ap" type="password"></label>
+      <label>Vai trò<select id="ar"><option value="EMPLOYEE">EMPLOYEE (nhân viên)</option><option value="HR">HR</option><option value="ADMIN">ADMIN</option></select></label>
+      <label>Gắn với nhân viên<select id="ae"><option value="">(không gắn)</option></select></label><button id="aadd">Tạo</button></div>
+      <p class="mute">Tài khoản EMPLOYEE bắt buộc gắn với một nhân viên. Không có chức năng xóa tài khoản: hãy khóa tài khoản để giữ lịch sử.</p></div><div id="al"></div>`;
+    const emps = await api("GET", "/api/employees");
+    $("#ae").innerHTML += emps.map(e => `<option value="${esc(e.id)}">${esc(e.employeeCode)} – ${esc(e.fullName)}</option>`).join("");
+    const list = guard(async () => {
+      const rows = await api("GET", "/api/accounts");
+      $("#al").innerHTML = `<div class="card">${table([["Tên đăng nhập"], ["Vai trò"], ["Nhân viên"], ["Trạng thái"], ["Đăng nhập gần nhất"], [""]], rows.map(a => tr([a.username, a.role, a.employeeCode ? `${a.employeeCode} – ${a.fullName}` : "", raw(badge(a.active ? "Hoạt động" : "Đã khóa", a.active ? "b-ok" : "b-bad")),
+        fdatetime(a.lastLoginAt), raw(`<button class="sec sm" data-act="toggle" data-id="${esc(a.id)}" data-active="${a.active}">${a.active ? "Khóa" : "Mở khóa"}</button> <button class="sec sm" data-act="resetPw" data-id="${esc(a.id)}">Đặt lại mật khẩu</button>`)])))}</div>`;
+    });
+    ACT.toggle = async d => { await api("PUT", "/api/accounts/" + d.id, { active: d.active !== "true" }); toast("Đã cập nhật."); await list(); };
+    ACT.resetPw = async d => { const p = prompt("Mật khẩu mới (≥ 8 ký tự):"); if (!p) return; await api("POST", `/api/accounts/${d.id}/reset-password`, { newPassword: p }); toast("Đã đặt lại mật khẩu."); };
+    $("#aadd").onclick = guard(async () => { await api("POST", "/api/accounts", { username: $("#au").value, password: $("#ap").value, role: $("#ar").value, employeeId: $("#ae").value || null }); toast("Đã tạo tài khoản."); $("#au").value = $("#ap").value = ""; await list(); });
+    list();
+  },
+
+  // ---- cá nhân
+  async home(el) {
+    const [p, bal, att] = await Promise.all([api("GET", "/api/me/profile"), api("GET", "/api/me/leave-balance"), api("GET", `/api/me/attendance?from=${today()}&to=${today()}`)]);
+    const t = att.days[0];
+    el.innerHTML = `<h2>Xin chào, ${esc(p.fullName)}</h2><div class="card"><div class="grid"><div><span class="mute">Mã nhân viên</span><br><b>${esc(p.employeeCode)}</b></div><div><span class="mute">Phòng ban</span><br><b>${esc(p.department)}</b></div>
+      <div><span class="mute">Chức vụ</span><br><b>${esc(p.position)}</b></div><div><span class="mute">Hôm nay</span><br>${t ? dayBadge(t.displayStatus) : badge("Không có ca", "")} ${t && t.checkIn ? `<br>Vào ${esc(ftime(t.checkIn))}${t.checkOut ? " · Ra " + esc(ftime(t.checkOut)) : ""}` : ""}</div></div></div>
+      <div class="card"><h3>Số dư nghỉ phép năm ${new Date().getFullYear()}</h3>${leaveBalTable(bal)}</div>`;
+  },
+  async myAttendance(el) {
+    el.innerHTML = `<h2>Chấm công của tôi</h2><div class="row"><label>Tháng<input type="month" id="m" value="${monthOf(new Date())}"></label></div><div id="c"></div>`;
+    const load = guard(async () => {
+      const [y, mo] = $("#m").value.split("-").map(Number), from = `${y}-${String(mo).padStart(2, "0")}-01`, last = new Date(y, mo, 0), to = iso(last) < today() ? iso(last) : (monthOf(new Date()) === $("#m").value ? today() : iso(last));
+      const d = await api("GET", `/api/me/attendance?from=${from}&to=${to}`);
+      const chips = Object.entries(d.countsByStatus).map(([k, v]) => `${dayBadge(k)} <b>${v}</b>`).join(" &nbsp; ");
+      $("#c").innerHTML = `<div class="card">${chips || '<span class="mute">Không có ca nào trong tháng.</span>'}<p>Tổng giờ làm: <b>${hours(d.workedMinutes)}</b></p></div>` +
+        table([["Ngày"], ["Ca"], ["Vào", "c"], ["Ra", "c"], ["Trạng thái"], ["Phút làm", "n"], ["Ghi chú"]], d.days.filter(x => x.displayStatus !== "NO_SHIFT").map(x => tr([fdate(x.workDate), x.shiftName || "", raw(esc(ftime(x.checkIn)), "c"), raw(esc(ftime(x.checkOut)), "c"), raw(dayBadge(x.displayStatus)), raw(x.workedMinutes ?? 0, "n"),
+          [x.holidayName ? "Lễ: " + x.holidayName : "", x.leaveType ? "Nghỉ: " + x.leaveType : "", x.adjusted ? "HR điều chỉnh" : ""].filter(Boolean).join("; ")])), { empty: "Không có ngày công." });
+    });
+    $("#m").onchange = load; load();
+  },
+  async mySchedule(el) {
+    el.innerHTML = `<h2>Lịch làm việc của tôi</h2><div class="row"><label>Từ ngày<input type="date" id="f" value="${today()}"></label><label>Đến ngày<input type="date" id="t" value="${iso(new Date(Date.now() + 13 * 864e5))}"></label><button id="go">Xem</button></div><div id="c"></div>`;
+    const load = guard(async () => {
+      const rows = await api("GET", `/api/me/schedule?from=${$("#f").value}&to=${$("#t").value}`);
+      $("#c").innerHTML = table([["Ngày"], ["Loại"], ["Ca"], ["Giờ"], ["Ghi chú"]], rows.map(r => tr([fdate(r.date), raw(badge(DAYTYPE_VI[r.dayType] || r.dayType, { WORK: "b-ok", HOLIDAY: "b-info", LEAVE: "b-info", LEAVE_PENDING: "b-warn", SHIFT_CONFLICT: "b-bad" }[r.dayType])), r.shiftName || "", r.startTime ? `${String(r.startTime).slice(0, 5)} – ${String(r.endTime).slice(0, 5)}` : "", [r.holidayName, r.leaveType].filter(Boolean).join("; ")])));
+    });
+    $("#go").onclick = load; load();
+  },
+  async myLeave(el) {
+    const [types, bal] = await Promise.all([api("GET", "/api/leave-types"), api("GET", "/api/me/leave-balance")]);
+    el.innerHTML = `<h2>Nghỉ phép của tôi</h2><div class="card"><h3>Số dư năm ${new Date().getFullYear()}</h3>${leaveBalTable(bal)}</div>
+      <div class="card"><h3>Xin nghỉ</h3><div class="row"><label>Loại nghỉ<select id="lt">${types.map(t => `<option value="${esc(t.id)}">${esc(t.name)}${t.paid ? "" : " (không lương)"}</option>`).join("")}</select></label>
+      <label>Từ ngày<input type="date" id="ls" value="${today()}" min="${today()}"></label><label>Đến ngày<input type="date" id="le" value="${today()}" min="${today()}"></label><label>Lý do<input id="lr" style="width:260px"></label><button id="lsend">Gửi đơn</button></div>
+      <p class="mute">Số ngày nghỉ chỉ tính các ngày bạn có ca làm và không phải ngày lễ.</p></div><div id="ml"></div>`;
+    const list = guard(async () => {
+      const rows = await api("GET", "/api/leave-requests/mine"), t0 = today();
+      $("#ml").innerHTML = `<div class="card"><h3>Đơn của tôi</h3>${table([["Loại"], ["Từ"], ["Đến"], ["Ngày", "n"], ["Lý do"], ["Trạng thái"], ["Xử lý"], [""]], rows.map(x => tr([x.leaveTypeName, fdate(x.startDate), fdate(x.endDate), raw(x.days, "n"), x.reason, raw(badge(LEAVE_VI[x.status] || x.status, LEAVE_CLS[x.status])),
+        x.decidedBy ? `${x.decidedBy}${x.decisionNote ? ": " + x.decisionNote : ""}` : "", raw(x.status === "PENDING" || (x.status === "APPROVED" && x.startDate > t0) ? `<button class="bad sm" data-act="cancelLeave" data-id="${esc(x.id)}">Hủy đơn</button>` : "")])), { empty: "Bạn chưa có đơn nào." })}</div>`;
+    });
+    ACT.cancelLeave = async d => { if (!confirm("Hủy đơn nghỉ này?")) return; await api("POST", `/api/leave-requests/${d.id}/cancel`); toast("Đã hủy đơn."); await list(); };
+    $("#lsend").onclick = guard(async () => { await api("POST", "/api/leave-requests", { leaveTypeId: Number($("#lt").value), startDate: $("#ls").value, endDate: $("#le").value, reason: $("#lr").value }); toast("Đã gửi đơn, chờ duyệt."); $("#lr").value = ""; await list(); });
+    list();
+  },
+  async myPayslips(el) {
+    const rows = await api("GET", "/api/me/payslips");
+    el.innerHTML = `<h2>Phiếu lương</h2>` + table([["Kỳ"], ["Ngày đi làm", "n"], ["Tổng thu nhập", "n"], ["Khấu trừ", "n"], ["Thực nhận", "n"], ["Chốt lúc"], [""]], rows.map(r => tr([r.period, raw(r.item.workedDays, "n"), raw(money(r.item.grossPay), "n"), raw(money(r.item.deductionTotal), "n"), raw(`<b>${money(r.item.netPay)}</b>`, "n"), fdatetime(r.finalizedAt),
+      raw(`<button class="sec sm" data-act="mySlip" data-run="${esc(r.runId)}">Tải PDF</button>`)])), { empty: "Chưa có phiếu lương nào được chốt." });
+    ACT.mySlip = d => download(`/api/me/payslips/${d.run}/pdf`, `phieu-luong-${d.run}.pdf`);
+  },
+
+  // ---- chung
+  async notifications(el) {
+    const load = guard(async () => {
+      const rows = await api("GET", "/api/notifications");
+      el.innerHTML = `<h2>Thông báo</h2><div class="row"><button class="sec sm" data-act="readAll">Đánh dấu đã đọc tất cả</button></div>` +
+        (rows.length ? rows.map(n => `<div class="card ${n.readAt ? "" : "unread"}"><b>${esc(n.title)}</b> <span class="mute">${esc(fdatetime(n.createdAt))}</span><p style="margin:6px 0">${esc(n.body)}</p>${n.readAt ? "" : `<button class="sm sec" data-act="readOne" data-id="${esc(n.id)}">Đã đọc</button>`}</div>`).join("") : '<p class="mute">Chưa có thông báo.</p>');
+      pollUnread();
+    });
+    ACT.readAll = async () => { await api("POST", "/api/notifications/read-all"); await load(); };
+    ACT.readOne = async d => { await api("POST", `/api/notifications/${d.id}/read`); await load(); };
+    await load();
+  },
+  async profile(el) {
+    el.innerHTML = `<h2>Tài khoản của tôi</h2><div class="card"><p>Tên đăng nhập: <b>${esc(S.user.username)}</b> · Vai trò: <b>${esc(S.user.role)}</b></p><h3>Đổi mật khẩu</h3>
+      <div class="row"><label>Mật khẩu hiện tại<input type="password" id="cp"></label><label>Mật khẩu mới (≥ 8 ký tự)<input type="password" id="np"></label><button id="cpg">Đổi mật khẩu</button></div></div>`;
+    $("#cpg").onclick = guard(async () => { await api("POST", "/api/auth/change-password", { currentPassword: $("#cp").value, newPassword: $("#np").value }); toast("Đã đổi mật khẩu."); $("#cp").value = $("#np").value = ""; });
+  },
+};
+function leaveBalTable(bal) {
+  return table([["Loại nghỉ"], ["Có lương"], ["Hạn mức", "n"], ["Đã duyệt", "n"], ["Chờ duyệt", "n"], ["Còn lại", "n"]],
+    bal.map(b => tr([b.name, b.paid ? "Có" : "Không", raw(b.quotaDays == null ? "Không giới hạn" : b.quotaDays, "n"), raw(b.approvedDays, "n"), raw(b.pendingDays, "n"), raw(b.remainingDays == null ? "–" : `<b>${b.remainingDays}</b>`, "n")])));
+}
+
+// ------------------------------------------------------------------ khởi động
+if (S.token) start(); else renderLogin("");
+</script>
+</body>
+</html>
