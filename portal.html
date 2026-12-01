@@ -44,7 +44,7 @@
 <script>
 "use strict";
 // Địa chỉ backend: sửa dòng dưới, hoặc mở trang với ?api=https://backend-cua-ban (được nhớ lại trong trình duyệt).
-const DEFAULT_API = "https://YOUR-BACKEND.onrender.com";
+const DEFAULT_API = "https://my-api-1-omxb.onrender.com";
 const qsApi = new URLSearchParams(location.search).get("api");
 if (qsApi) localStorage.setItem("attendqr_api", qsApi.replace(/\/+$/, ""));
 const API_BASE = localStorage.getItem("attendqr_api") || DEFAULT_API;

@@ -30,6 +30,8 @@
 <fieldset>
   <legend>Đăng ký khuôn mặt</legend>
   <div class="row"><input type="text" id="code" placeholder="Mã nhân viên (vd: NV001)"></div>
+  <div class="row"><input type="text" id="hrUser" placeholder="Tài khoản HR/Admin" autocomplete="username"><input type="password" id="hrPass" placeholder="Mật khẩu HR/Admin" autocomplete="current-password"></div>
+  <small>Đăng ký khuôn mặt yêu cầu tài khoản HR/Admin; chấm công bằng camera không cần đăng nhập tại kiosk.</small><br>
   <label><input type="checkbox" id="consent"> Nhân viên đã đồng ý cho chụp và lưu dữ liệu khuôn mặt</label>
   <div class="row"><button id="btnEnroll" class="gray">Chụp & đăng ký</button></div>
   <small>Nên đăng ký 3–5 ảnh ở các góc/ánh sáng khác nhau (tối đa 10 ảnh/người).</small>
@@ -37,11 +39,12 @@
 
 <script>
 // Đổi thành địa chỉ backend Render của bạn
-const API_BASE = "https://YOUR-BACKEND.onrender.com";
+const API_BASE = "https://my-api-1-omxb.onrender.com";
 
 const video = document.getElementById("cam");
 const msg = document.getElementById("msg");
 const buttons = document.querySelectorAll("button");
+let hrToken = "";
 
 navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: 640 }, audio: false })
   .then(stream => { video.srcObject = stream; })
@@ -54,6 +57,10 @@ function show(text, ok) {
 }
 
 function capture() {
+  if (!video.srcObject || video.readyState < 2 || !video.videoWidth) {
+    show("Camera chưa sẵn sàng. Hãy đợi hình ảnh xuất hiện rồi thử lại.", false);
+    return Promise.resolve(null);
+  }
   return new Promise(resolve => {
     const c = document.createElement("canvas");
     c.width = video.videoWidth || 640;
@@ -63,11 +70,11 @@ function capture() {
   });
 }
 
-async function send(url, form) {
+async function send(url, form, extraHeaders = {}) {
   buttons.forEach(b => b.disabled = true);
   show("Đang xử lý...", true);
   try {
-    const res = await fetch(API_BASE + url, { method: "POST", body: form });
+    const res = await fetch(API_BASE + url, { method: "POST", body: form, headers: extraHeaders });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) { show(data.message || data.error || "Lỗi " + res.status, false); return; }
     return data;
@@ -80,25 +87,45 @@ async function send(url, form) {
 
 async function check(type) {
   const form = new FormData();
-  form.append("file", await capture(), "frame.jpg");
+  const photo = await capture();
+  if (!photo) return;
+  form.append("file", photo, "frame.jpg");
   form.append("type", type);
   const d = await send("/api/attendance/face", form);
   if (!d) return;
   let text = d.message + (d.fullName ? " – " + d.fullName : "");
-  if (d.recorded && d.livenessStatus === "NOT_CONFIGURED") text += " (chưa kiểm tra người thật)";
+  if (d.recorded && d.livenessStatus !== "PASSED") text += " (cảnh báo: chưa xác minh người thật)";
   show(text, d.recorded);
 }
 
 async function enroll() {
+  if (!hrToken) {
+    const username = document.getElementById("hrUser").value.trim();
+    const password = document.getElementById("hrPass").value;
+    if (!username || !password) { show("Nhập tài khoản HR/Admin để đăng ký khuôn mặt.", false); return; }
+    try {
+      const login = await fetch(API_BASE + "/api/auth/login", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password })
+      });
+      const result = await login.json().catch(() => ({}));
+      if (!login.ok || !result.token || !["ADMIN", "HR"].includes(result.user?.role)) {
+        show(result.message || "Tài khoản không có quyền đăng ký khuôn mặt.", false); return;
+      }
+      hrToken = result.token;
+    } catch (_) { show("Không kết nối được máy chủ xác thực.", false); return; }
+  }
   const code = document.getElementById("code").value.trim();
   if (!code) { show("Nhập mã nhân viên.", false); return; }
   const form = new FormData();
   form.append("employeeCode", code);
   form.append("consent", document.getElementById("consent").checked);
-  form.append("file", await capture(), "frame.jpg");
-  const d = await send("/api/face/enroll", form);
+  const photo = await capture();
+  if (!photo) return;
+  form.append("file", photo, "frame.jpg");
+  const d = await send("/api/face/enroll", form, { Authorization: "Bearer " + hrToken });
   if (!d) return;
-  if (d.status === "ENROLLED") show("Đã đăng ký (" + d.sampleCount + " mẫu).", true);
+  if (d.status === "ENROLLED") show("Đã đăng ký khuôn mặt thành công.", true);
   else show((d.detail || d.status), false);
 }
 

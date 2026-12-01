@@ -684,10 +684,7 @@
         <button class="primary-btn login-btn" type="submit">Đăng nhập hệ thống →</button>
         <div id="loginError" class="login-error" role="alert"></div>
 
-        <div class="demo-note">
-          <strong>Thông tin đăng nhập thử nghiệm</strong><br>
-          Tài khoản: <b>admin</b> | Mật khẩu: <b>admin123</b>
-        </div>
+        <div class="demo-note">Đăng nhập bằng tài khoản do quản trị viên cấp. Tài khoản được xác thực trực tiếp qua máy chủ AttendQR.</div>
       </form>
     </div>
   </section>
@@ -704,7 +701,8 @@
       <button class="nav-item active" type="button"><span class="nav-symbol">▦</span><span class="nav-text">Tổng quan</span></button>
       <button class="nav-item" type="button" id="employeeNav"><span class="nav-symbol">♙</span><span class="nav-text">Nhân viên</span></button>
       <button class="nav-item" type="button" id="attendanceNav"><span class="nav-symbol">◷</span><span class="nav-text">Chấm công</span></button>
-      <button class="nav-item" type="button" id="payrollNav"><span class="nav-symbol">＄</span><span class="nav-text">Bảng lương</span></button>
+      <button class="nav-item" type="button" id="payrollNav"><span class="nav-symbol">＄</span><span class="nav-text">Bảng lương / Nhân sự</span></button>
+      <a class="nav-item" href="kiosk.html" style="text-decoration:none"><span class="nav-symbol">◎</span><span class="nav-text">Kiosk khuôn mặt</span></a>
 
       <div class="sidebar-bottom">
         <button class="nav-item" type="button" id="logoutBtn"><span class="nav-symbol">⇥</span><span class="nav-text">Đăng xuất</span></button>
@@ -917,9 +915,10 @@
   <div id="toast" class="toast hidden" role="status"></div>
 
   <script>
-  const DEMO_USERNAME = "admin";
-  const DEMO_PASSWORD = "admin123";
-  const API_URL = "https://my-api-1-omxb.onrender.com/api/employees";
+  const API_ROOT = "https://my-api-1-omxb.onrender.com";
+  const API_URL = `${API_ROOT}/api/employees`;
+  let authToken = sessionStorage.getItem("attendqr_token") || "";
+  const authHeaders = extra => ({ ...(extra || {}), ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}) });
 
   let employees = [];
   let editingEmployeeId = null;
@@ -957,32 +956,35 @@
     const username = $("username").value.trim();
     const password = $("password").value;
 
-    if (
-      username !== DEMO_USERNAME ||
-      password !== DEMO_PASSWORD
-    ) {
-      $("loginError").textContent =
-        "Tên đăng nhập hoặc mật khẩu không chính xác.";
-      return;
-    }
-
-    $("loginError").textContent = "";
-    $("loginPage").classList.add("hidden");
-    $("adminPage").classList.remove("hidden");
-
+    const submit = event.submitter;
+    if (submit) submit.disabled = true;
+    $("loginError").textContent = "Đang xác thực...";
     try {
+      const response = await fetch(`${API_ROOT}/api/auth/login`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password })
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.token) throw new Error(data.message || "Tên đăng nhập hoặc mật khẩu không chính xác.");
+      if (!["ADMIN", "HR"].includes(data.user?.role)) throw new Error("Tài khoản này không có quyền quản lý nhân viên.");
+      authToken = data.token;
+      sessionStorage.setItem("attendqr_token", authToken);
+      $("loginError").textContent = "";
+      $("loginPage").classList.add("hidden");
+      $("adminPage").classList.remove("hidden");
       await loadEmployees();
     } catch (error) {
-      console.error("Lỗi tải nhân viên:", error);
-      showToast("Không tải được dữ liệu. Kiểm tra Spring Boot.");
-    }
+      $("loginError").textContent = error.message || "Không kết nối được máy chủ AttendQR.";
+      $("loginPage").classList.remove("hidden");
+      $("adminPage").classList.add("hidden");
+    } finally { if (submit) submit.disabled = false; }
   });
 
   // =========================
   // TẢI NHÂN VIÊN TỪ DATABASE
   // =========================
   async function loadEmployees() {
-    const response = await fetch(API_URL);
+    const response = await fetch(API_URL, { headers: authHeaders({ Accept: "application/json" }) });
 
     if (!response.ok) {
       throw new Error("HTTP " + response.status);
@@ -1214,9 +1216,7 @@
     try {
       const response = await fetch(requestUrl, {
         method: isEditing ? "PUT" : "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
+        headers: authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify(employeeData)
       });
 
@@ -1303,7 +1303,7 @@
     try {
       const response = await fetch(
         `${API_URL}/${encodeURIComponent(employee.id)}`,
-        { method: "DELETE" }
+        { method: "DELETE", headers: authHeaders() }
       );
 
       if (!response.ok) {
@@ -1362,10 +1362,12 @@
   });
 
   $("payrollNav").addEventListener("click", () => {
-    showToast("Mục bảng lương sẽ được kết nối ở bước tiếp theo.");
+    window.location.href = "portal.html";
   });
 
   $("logoutBtn").addEventListener("click", () => {
+    authToken = "";
+    sessionStorage.removeItem("attendqr_token");
     $("adminPage").classList.add("hidden");
     $("loginPage").classList.remove("hidden");
     $("loginForm").reset();
